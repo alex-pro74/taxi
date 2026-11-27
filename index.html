@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="ru" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Учет смены такси</title>
+    <meta name="theme-color" content="#1d4ed8">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <script>
+        // Тема применяется до отрисовки, чтобы не было мигания
+        try {
+            const t = localStorage.getItem('theme');
+            if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        } catch (e) {}
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script>tailwind.config = { darkMode: 'class' }</script>
+    <style type="text/tailwindcss">
+        body { font-family: 'Rubik', system-ui, sans-serif; }
+        .card { @apply bg-white dark:bg-slate-800 rounded-3xl p-5 shadow-sm border border-slate-200 dark:border-slate-700 mb-6; }
+        .row { @apply flex justify-between items-center p-3 bg-slate-50 dark:bg-slate-700/50 rounded-2xl border border-slate-100 dark:border-slate-700/40; }
+        .quick { @apply py-2.5 bg-blue-50 dark:bg-slate-700/80 hover:bg-blue-100 dark:hover:bg-slate-600 text-blue-700 dark:text-blue-300 rounded-xl font-bold text-sm transition active:scale-95; }
+        .pay { @apply text-center py-3 rounded-2xl border-2 border-slate-200 dark:border-slate-700 peer-checked:border-blue-600 peer-checked:bg-blue-50 dark:peer-checked:bg-blue-900/40 peer-checked:text-blue-700 dark:peer-checked:text-blue-300 font-semibold text-sm transition; }
+        .ghost { @apply text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300; }
+        .field { @apply w-full bg-slate-50 dark:bg-slate-700/50 border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-base text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500; }
+    </style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-screen transition-colors duration-200">
+
+    <div class="max-w-md mx-auto p-4 pb-24">
+        <!-- Шапка -->
+        <header class="flex justify-between items-center mb-6 pt-2">
+            <div>
+                <h1 class="text-2xl font-bold">Учет смены такси</h1>
+                <p id="current-date" class="text-sm text-slate-500 dark:text-slate-400"></p>
+            </div>
+            <button onclick="toggleDarkMode()" aria-label="Сменить тему" class="p-2 rounded-xl bg-white dark:bg-slate-800 shadow-sm border border-slate-200 dark:border-slate-700">
+                <svg id="theme-icon" class="w-6 h-6 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"></svg>
+            </button>
+        </header>
+
+        <!-- Форма добавления поездки -->
+        <div class="card">
+            <h2 class="text-lg font-semibold mb-3">Новая поездка</h2>
+            <form id="trip-form" onsubmit="addTrip(event)" class="space-y-4">
+                <div>
+                    <label for="amount-input" class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">Сумма (₪)</label>
+                    <input type="number" id="amount-input" step="any" min="0" inputmode="decimal" placeholder="0" required
+                        class="w-full text-2xl font-bold bg-slate-50 dark:bg-slate-700/50 border border-slate-300 dark:border-slate-600 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+
+                <div id="quick-amounts" class="grid grid-cols-5 gap-2" dir="ltr"></div>
+
+                <div>
+                    <div class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Способ оплаты</div>
+                    <div id="methods" class="grid grid-cols-2 gap-2"></div>
+                </div>
+
+                <button type="submit" class="w-full py-4 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold rounded-2xl shadow-lg shadow-blue-500/25 transition">
+                    Добавить поездку
+                </button>
+            </form>
+        </div>
+
+        <!-- Поездки текущей смены -->
+        <div class="card">
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="text-lg font-semibold">Поездки за смену</h2>
+                <button onclick="endShift()" class="text-xs text-red-500 hover:text-red-600 font-semibold px-3 py-1.5 bg-red-50 dark:bg-red-950/30 rounded-xl border border-red-200 dark:border-red-900/50">Завершить смену</button>
+            </div>
+            <div id="trips-list" class="space-y-2 max-h-60 overflow-y-auto"></div>
+        </div>
+
+        <!-- Итоги смены -->
+        <div class="bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 text-white rounded-3xl p-6 shadow-xl mb-6">
+            <div class="text-sm opacity-85 mb-1 font-medium">Касса за смену</div>
+            <div class="text-4xl font-extrabold mb-4"><span id="total-amount">0</span> ₪</div>
+            <div id="sums" class="grid grid-cols-2 gap-2 pt-3 border-t border-white/20 text-xs"></div>
+        </div>
+
+        <!-- Месяц и цель -->
+        <div class="card">
+            <h2 class="text-lg font-semibold mb-3">Месяц и цель</h2>
+            <div id="month-summary"></div>
+            <details class="mt-4">
+                <summary class="text-sm font-semibold text-blue-600 dark:text-blue-400 cursor-pointer">Настройки расходов и цели</summary>
+                <div id="settings-fields" class="grid grid-cols-2 gap-3 mt-3"></div>
+            </details>
+        </div>
+
+        <!-- Сравнение со старой схемой -->
+        <div class="card">
+            <h2 class="text-lg font-semibold mb-1">Как было бы по старой схеме</h2>
+            <div id="old-summary"></div>
+        </div>
+
+        <!-- История смен -->
+        <div class="card">
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="text-lg font-semibold">История смен</h2>
+            </div>
+            <div id="history-list" class="space-y-3"></div>
+
+            <!-- Резервная копия -->
+            <div class="grid grid-cols-2 gap-2 mt-4 pt-4 border-t border-slate-200 dark:border-slate-700">
+                <button onclick="exportData()" class="ghost">Экспорт копии</button>
+                <button onclick="document.getElementById('import-file').click()" class="ghost">Импорт копии</button>
+                <input type="file" id="import-file" accept="application/json,.json" class="hidden" onchange="importData(event)">
+            </div>
+            <p id="backup-info" class="text-xs text-slate-500 dark:text-slate-400 mt-2"></p>
+
+            <!-- Автосохранение в Google Таблицу -->
+            <details class="mt-4">
+                <summary class="text-sm font-semibold text-blue-600 dark:text-blue-400 cursor-pointer">Google Таблица (автосохранение)</summary>
+                <div class="space-y-3 mt-3">
+                    <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">Адрес скрипта
+                        <input id="sync-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" onchange="setSync()" class="field mt-1">
+                    </label>
+                    <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">Пароль
+                        <input id="sync-token" type="text" autocomplete="off" onchange="setSync()" class="field mt-1">
+                    </label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="syncTest()" class="ghost">Проверить</button>
+                        <button onclick="syncAll()" class="ghost">Отправить всё</button>
+                        <button onclick="restoreFromSheet()" class="ghost">Загрузить</button>
+                    </div>
+                    <p id="sync-status" class="text-xs text-slate-500 dark:text-slate-400"></p>
+                </div>
+            </details>
+        </div>
+    </div>
+
+    <!-- Модальное окно деталей смены -->
+    <div id="shift-details-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden items-center justify-center p-4 z-50" role="dialog" aria-modal="true">
+        <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col max-h-[80vh]">
+            <div class="flex justify-between items-center mb-4">
+                <div>
+                    <h3 id="modal-shift-date" class="text-lg font-bold">Смена</h3>
+                    <p id="modal-shift-total" class="text-2xl font-extrabold text-green-500 dark:text-green-400"></p>
+                    <p id="modal-shift-exp" class="text-xs text-slate-500 dark:text-slate-400"></p>
+                </div>
+                <button onclick="closeShiftModal()" aria-label="Закрыть" class="text-slate-400 hover:text-slate-600 font-bold text-2xl px-3">×</button>
+            </div>
+            <div id="modal-shift-trips" class="space-y-2 overflow-y-auto flex-1 pr-1"></div>
+            <button id="modal-edit-exp" class="ghost w-full mt-4 py-3 text-sm">Изменить расходы</button>
+            <button onclick="closeShiftModal()" class="w-full mt-2 py-3 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold rounded-2xl transition">Закрыть</button>
+        </div>
+    </div>
+
+    <div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-6 z-[60] w-[90%] max-w-xs text-center text-sm font-medium px-4 py-3 rounded-2xl bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-800 shadow-xl opacity-0 pointer-events-none transition-opacity duration-300"></div>
+
+    <!-- Окно расходов смены -->
+    <div id="expense-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden items-center justify-center p-4 z-50" role="dialog" aria-modal="true">
+        <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 dark:border-slate-700">
+            <h3 id="exp-title" class="text-lg font-bold mb-1">Завершить смену</h3>
+            <p id="exp-hint" class="text-xs text-slate-500 dark:text-slate-400 mb-4"></p>
+            <div class="space-y-3">
+                <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">Аренда машины (₪)
+                    <input id="exp-rent" type="number" min="0" step="any" inputmode="decimal" oninput="updateExpNet()" class="field mt-1">
+                </label>
+                <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">Топливо (₪)
+                    <input id="exp-fuel" type="number" min="0" step="any" inputmode="decimal" placeholder="0" oninput="updateExpNet()" class="field mt-1">
+                </label>
+                <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">Прочее: мойка, парковка (₪)
+                    <input id="exp-other" type="number" min="0" step="any" inputmode="decimal" placeholder="0" oninput="updateExpNet()" class="field mt-1">
+                </label>
+            </div>
+            <div id="exp-net" class="mt-4 text-sm font-medium text-slate-600 dark:text-slate-300"></div>
+            <div class="grid grid-cols-2 gap-2 mt-4">
+                <button onclick="closeExpenseModal()" class="py-3 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold rounded-2xl transition">Отмена</button>
+                <button onclick="confirmExpenses()" class="py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl transition">Сохранить</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const METHODS = ['Наличные', 'Карта', 'Ваучер', 'Bit'];
+        const SHORT = { 'Наличные': 'Нал', 'Карта': 'Карта', 'Ваучер': 'Ваучер', 'Bit': 'Bit' };
+        const QUICK = [30, 35, 40, 45, 50];
+        // [ключ, подпись, значение по умолчанию]
+        const SETTINGS_DEF = [
+            ['goal', 'Цель на месяц, чистыми (₪)', 0],
+            ['rent', 'Аренда за смену (₪)', 250],
+            ['rentThu', 'Аренда: ночь четверга (₪)', 350],
+            ['acc', 'Бухгалтер в месяц (₪)', 400]
+        ];
+        const NIGHT_FROM = 17; // смена, начатая в четверг с этого часа, считается ночной
+        const SUN = 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z';
+        const MOON = 'M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z';
+
+        const $ = id => document.getElementById(id);
+        const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+        const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+        // ---------- Безопасное хранилище ----------
+        function load(key) {
+            try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+        }
+        function save(key, val) {
+            try { localStorage.setItem(key, JSON.stringify(val)); }
+            catch (e) { alert('Не удалось сохранить данные: память браузера недоступна или заполнена.'); }
+        }
+
+        // ---------- Проверка данных (из хранилища и импорта) ----------
+        const pos = v => { const n = Number(v); return isFinite(n) && n > 0 ? round2(n) : 0; };
+        const cleanExp = e => ({ rent: pos(e && e.rent), fuel: pos(e && e.fuel), other: pos(e && e.other) });
+        const shiftExp = h => round2(h.exp.rent + h.exp.fuel + h.exp.other);
+        const shiftNet = h => round2(h.total - shiftExp(h));
+        function cleanSettings(s) {
+            const out = {};
+            SETTINGS_DEF.forEach(([k, , d]) => { out[k] = s && s[k] !== undefined ? pos(s[k]) : d; });
+            return out;
+        }
+        function cleanTrip(t) {
+            const amount = Number(t && t.amount);
+            if (!isFinite(amount) || amount <= 0) return null;
+            return {
+                id: Number(t.id) || Date.now(),
+                amount: round2(amount),
+                method: METHODS.includes(t.method) ? t.method : METHODS[0],
+                time: String(t.time || '').slice(0, 12)
+            };
+        }
+        function cleanShift(h) {
+            if (!h || !Array.isArray(h.trips)) return null;
+            const trips = h.trips.map(cleanTrip).filter(Boolean);
+            if (!trips.length) return null;
+            return {
+                id: Number(h.id) || Date.now(),
+                date: String(h.date || ''),
+                timestamp: Number(h.timestamp) || null,
+                trips,
+                total: round2(trips.reduce((s, t) => s + t.amount, 0)),
+                exp: cleanExp(h.exp)
+            };
+        }
+        const loadList = (key, cleaner) => {
+            const v = load(key);
+            return Array.isArray(v) ? v.map(cleaner).filter(Boolean) : [];
+        };
+
+        let currentShift = loadList('currentShift', cleanTrip);
+        let historyShifts = loadList('historyShifts', cleanShift);
+        let settings = cleanSettings(load('settings'));
+
+        // Дата смены: из timestamp, а для старых записей — из строки дд.мм.гггг (или гг)
+        function shiftDate(h) {
+            if (h.timestamp) return new Date(h.timestamp);
+            const m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/.exec(h.date || '');
+            if (!m) return null;
+            let y = +m[3];
+            if (y < 100) y += 2000;
+            return new Date(y, m[2] - 1, m[1]);
+        }
+        function weekdayOf(h, style) {
+            const d = shiftDate(h);
+            return d ? cap(d.toLocaleDateString('ru-RU', { weekday: style })) : '';
+        }
+
+        // ---------- Интерфейс: генерация ----------
+        function buildStatic() {
+            $('quick-amounts').innerHTML = QUICK.map(v =>
+                `<button type="button" onclick="addQuick(${v})" class="quick">${v}</button>`).join('');
+
+            $('methods').innerHTML = METHODS.map((m, i) => `
+                <label class="cursor-pointer">
+                    <input type="radio" name="payment-method" value="${m}" ${i === 0 ? 'checked' : ''} class="peer sr-only">
+                    <div class="pay">${m}</div>
+                </label>`).join('');
+
+            $('sums').innerHTML = METHODS.map((m, i) =>
+                `<div>${SHORT[m]}: <span id="sum-${i}" class="font-bold">0</span> ₪</div>`).join('');
+        }
+
+        function updateDate() {
+            $('current-date').innerText = new Date().toLocaleDateString('ru-RU', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+        }
+
+        function tripRow(t, deletable) {
+            return `
+                <div class="row">
+                    <div>
+                        <span class="font-bold text-base">${t.amount} ₪</span>
+                        <span class="text-xs text-blue-600 dark:text-blue-400 font-medium ml-2">(${t.method})</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs text-slate-400">${esc(t.time)}</span>
+                        ${deletable ? `<button onclick="deleteTrip(${t.id})" aria-label="Удалить поездку" class="text-red-400 hover:text-red-600 font-bold text-lg px-3 py-1">×</button>` : ''}
+                    </div>
+                </div>`;
+        }
+
+        // ---------- Действия ----------
+        function addQuick(val) { $('amount-input').value = val; }
+
+        function addTrip(e) {
+            e.preventDefault();
+            const amountInput = $('amount-input');
+            const amount = round2(parseFloat(amountInput.value));
+            const method = document.querySelector('input[name="payment-method"]:checked').value;
+            if (!amount || amount <= 0) return;
+
+            const trip = {
+                id: Date.now(),
+                amount,
+                method,
+                time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+            };
+            currentShift.unshift(trip);
+            saveAndRender();
+            enqueue({ action: 'trip', trip: tripPayload(trip) });
+            amountInput.value = '';
+            amountInput.blur();
+        }
+
+        function deleteTrip(id) {
+            if (!confirm('Удалить эту поездку?')) return;
+            currentShift = currentShift.filter(t => t.id !== id);
+            saveAndRender();
+            enqueue({ action: 'trip_del', id });
+        }
+
+        function deleteHistoryShift(id, event) {
+            event.stopPropagation();
+            if (!confirm('Удалить эту смену из истории?')) return;
+            historyShifts = historyShifts.filter(h => h.id !== id);
+            saveAndRender();
+            enqueue({ action: 'shift_del', id });
+        }
+
+        let editingId = null; // null = завершаем текущую смену, иначе id смены из истории
+
+        // Дата смены = время первой поездки (первая поездка лежит в конце списка)
+        function shiftStart() {
+            const d = new Date(currentShift[currentShift.length - 1].id);
+            return isNaN(d.getTime()) ? new Date() : d;
+        }
+        const isThuNight = d => d.getDay() === 4 && d.getHours() >= NIGHT_FROM;
+        const currentGross = () => round2(currentShift.reduce((s, t) => s + t.amount, 0));
+
+        function endShift() {
+            if (currentShift.length === 0) { alert('Смена пуста!'); return; }
+            const night = isThuNight(shiftStart());
+            openExpenseModal(null,
+                { rent: night ? settings.rentThu : settings.rent, fuel: 0, other: 0 },
+                night ? 'Ночь четверга: аренда подставлена по ночному тарифу.' : 'Аренда подставлена по обычному тарифу. Можно изменить.');
+        }
+
+        function openExpenseModal(id, exp, hint) {
+            editingId = id;
+            $('exp-title').innerText = id === null ? 'Завершить смену' : 'Расходы смены';
+            $('exp-hint').innerText = hint;
+            $('exp-rent').value = exp.rent || '';
+            $('exp-fuel').value = exp.fuel || '';
+            $('exp-other').value = exp.other || '';
+            updateExpNet();
+            toggleModal('expense-modal', true);
+        }
+
+        function readExp() {
+            return { rent: pos($('exp-rent').value), fuel: pos($('exp-fuel').value), other: pos($('exp-other').value) };
+        }
+
+        function updateExpNet() {
+            const e = readExp();
+            const gross = editingId === null ? currentGross() : ((historyShifts.find(h => h.id === editingId) || {}).total || 0);
+            const spent = round2(e.rent + e.fuel + e.other);
+            const net = round2(gross - spent);
+            $('exp-net').innerHTML = `Касса ${gross} ₪ − расходы ${spent} ₪<div class="text-2xl font-extrabold ${net < 0 ? 'text-red-500' : 'text-green-500 dark:text-green-400'}">Чистыми: ${net} ₪</div>`;
+        }
+
+        function confirmExpenses() {
+            const exp = readExp();
+            const id = editingId;
+            if (id === null) {
+                const start = shiftStart();
+                historyShifts.unshift({
+                    id: Date.now(),
+                    date: start.toLocaleDateString('ru-RU'),
+                    timestamp: start.getTime(),
+                    trips: [...currentShift],
+                    total: currentGross(),
+                    exp
+                });
+                currentShift = [];
+            } else {
+                const h = historyShifts.find(x => x.id === id);
+                if (h) h.exp = exp;
+            }
+            closeExpenseModal();
+            saveAndRender();
+            const changed = id === null ? historyShifts[0] : historyShifts.find(x => x.id === id);
+            if (changed) enqueue({ action: 'shift', shift: shiftPayload(changed) });
+            if (id !== null) openShiftModal(id);
+            else exportData(); // автоматическая копия при завершении смены
+        }
+
+        function toggleModal(id, show) {
+            const m = $(id);
+            m.classList.toggle('hidden', !show);
+            m.classList.toggle('flex', show);
+        }
+        function closeExpenseModal() { toggleModal('expense-modal', false); }
+        $('expense-modal').addEventListener('click', e => {
+            if (e.target === e.currentTarget) closeExpenseModal();
+        });
+
+        // ---------- Модальное окно ----------
+        function openShiftModal(id) {
+            const shift = historyShifts.find(h => h.id === id);
+            if (!shift) return;
+            const wd = weekdayOf(shift, 'long');
+            $('modal-shift-date').innerText = `Смена от ${shift.date}${wd ? ' (' + wd.toLowerCase() + ')' : ''}`;
+            const net = shiftNet(shift);
+            $('modal-shift-total').innerText = `Чистыми: ${net} ₪`;
+            $('modal-shift-total').className = 'text-2xl font-extrabold ' + (net < 0 ? 'text-red-500' : 'text-green-500 dark:text-green-400');
+            $('modal-shift-exp').innerText = `Касса: ${shift.total} ₪ · расходы: ${shiftExp(shift)} ₪ · поездок: ${shift.trips.length}`;
+            $('modal-edit-exp').onclick = () => {
+                closeShiftModal();
+                openExpenseModal(shift.id, shift.exp, 'Исправьте расходы за эту смену.');
+            };
+            $('modal-shift-trips').innerHTML = shift.trips.map(t => tripRow(t, false)).join('');
+            const modal = $('shift-details-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+        function closeShiftModal() {
+            const modal = $('shift-details-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+        $('shift-details-modal').addEventListener('click', e => {
+            if (e.target === e.currentTarget) closeShiftModal();
+        });
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') { closeShiftModal(); closeExpenseModal(); }
+        });
+
+        // ---------- Резервная копия ----------
+        function exportData() {
+            const payload = { version: 1, exportedAt: new Date().toISOString(), currentShift, historyShifts, settings };
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            const d = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            const name = `taxi-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+            try { localStorage.setItem('lastBackup', d.toISOString()); } catch (e) {}
+            renderBackupInfo();
+            toast(`Копия сохранена в «Загрузки»: ${name}`);
+        }
+
+        function importData(event) {
+            const file = event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                try {
+                    const data = JSON.parse(reader.result);
+                    const shifts = (Array.isArray(data.historyShifts) ? data.historyShifts : []).map(cleanShift).filter(Boolean);
+                    const trips = (Array.isArray(data.currentShift) ? data.currentShift : []).map(cleanTrip).filter(Boolean);
+                    const known = new Set(historyShifts.map(h => h.id));
+                    const fresh = shifts.filter(h => !known.has(h.id));
+                    if (!fresh.length && !(trips.length && !currentShift.length)) {
+                        alert('В файле нет новых данных.');
+                        return;
+                    }
+                    if (!confirm(`Добавить смен из копии: ${fresh.length}?`)) return;
+                    historyShifts = [...historyShifts, ...fresh].sort((a, b) => (b.timestamp || b.id) - (a.timestamp || a.id));
+                    if (!currentShift.length && trips.length) currentShift = trips;
+                    if (data.settings) {
+                        settings = cleanSettings(data.settings);
+                        save('settings', settings);
+                        renderSettings();
+                    }
+                    saveAndRender();
+                } catch (e) {
+                    alert('Не удалось прочитать файл. Проверьте, что это копия, созданная этим приложением.');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // ---------- Отрисовка ----------
+        function saveAndRender() {
+            save('currentShift', currentShift);
+            save('historyShifts', historyShifts);
+
+            // Итоги текущей смены
+            const sums = METHODS.map(() => 0);
+            let total = 0;
+            currentShift.forEach(t => {
+                total += t.amount;
+                sums[METHODS.indexOf(t.method)] += t.amount;
+            });
+            $('total-amount').innerText = round2(total);
+            sums.forEach((s, i) => { $('sum-' + i).innerText = round2(s); });
+
+            // Список текущей смены
+            $('trips-list').innerHTML = currentShift.length
+                ? currentShift.map(t => tripRow(t, true)).join('')
+                : '<p class="text-sm text-slate-400 text-center py-4">Поездок пока нет</p>';
+
+            renderMonth();
+
+            // История
+            $('history-list').innerHTML = historyShifts.length
+                ? historyShifts.map(h => {
+                    const wd = weekdayOf(h, 'short');
+                    return `
+                        <div onclick="openShiftModal(${h.id})" class="p-3.5 bg-slate-50 dark:bg-slate-700/50 rounded-2xl flex justify-between items-center border border-slate-100 dark:border-slate-700/40 cursor-pointer hover:border-blue-400 transition">
+                            <div>
+                                <div class="text-xs text-slate-500 dark:text-slate-400">${esc(h.date)}${wd ? ' (' + wd + ')' : ''} • ${h.trips.length} поездок</div>
+                                <div class="font-extrabold text-lg ${shiftNet(h) < 0 ? 'text-red-500' : 'text-green-500 dark:text-green-400'}">${shiftNet(h)} ₪ <span class="text-xs font-medium text-slate-500 dark:text-slate-400">· касса ${h.total} ₪</span></div>
+                            </div>
+                            <button onclick="deleteHistoryShift(${h.id}, event)" aria-label="Удалить смену" class="text-red-400 hover:text-red-600 font-bold text-lg px-3 py-1">×</button>
+                        </div>`;
+                }).join('')
+                : '<p class="text-sm text-slate-400 text-center py-2">История пуста</p>';
+        }
+
+        // ---------- Месяц, цель, настройки ----------
+        function renderSettings() {
+            $('settings-fields').innerHTML = SETTINGS_DEF.map(([k, label]) => `
+                <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">${label}
+                    <input type="number" min="0" step="any" inputmode="decimal" value="${settings[k]}" onchange="setSetting('${k}', this.value)" class="field mt-1">
+                </label>`).join('');
+        }
+        function setSetting(k, v) {
+            settings[k] = pos(v);
+            save('settings', settings);
+            saveAndRender();
+        }
+
+        function renderMonth() {
+            const now = new Date();
+            let gross = 0, spent = 0, fuel = 0, other = 0, n = 0;
+            historyShifts.forEach(h => {
+                const d = shiftDate(h);
+                if (d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) {
+                    gross += h.total;
+                    spent += shiftExp(h);
+                    fuel += h.exp.fuel;
+                    other += h.exp.other;
+                    n++;
+                }
+            });
+            const net = round2(gross - spent - settings.acc);
+            const line = (a, b, cls = '') => `<div class="flex justify-between text-sm py-1 ${cls}"><span>${a}</span><span class="font-semibold">${b}</span></div>`;
+
+            let html = `<div class="mb-3">
+                    <div class="text-xs text-slate-500 dark:text-slate-400">Чистыми за месяц</div>
+                    <div class="text-4xl font-extrabold ${net < 0 ? 'text-red-500' : 'text-green-500 dark:text-green-400'}">${net} ₪</div>
+                </div>`
+                + line('Касса', `${round2(gross)} ₪`)
+                + line(`Расходы смен (смен: ${n})`, `− ${round2(spent)} ₪`)
+                + line('Бухгалтер', `− ${settings.acc} ₪`);
+
+            const note = 'text-xs text-slate-500 dark:text-slate-400 mt-2';
+            if (settings.goal > 0) {
+                const pct = Math.max(0, Math.min(100, Math.round(net / settings.goal * 100)));
+                const left = round2(settings.goal - net);
+                const msg = left <= 0 ? 'Цель достигнута!' : `До цели осталось ${left} ₪ чистыми.`;
+                html += `<div class="mt-3">
+                    <div class="flex justify-between text-xs mb-1"><span>Цель: ${settings.goal} ₪</span><span class="font-semibold">${pct}%</span></div>
+                    <div class="h-2.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-green-500 rounded-full" style="width:${pct}%"></div></div>
+                    <p class="${note}">${msg}</p></div>`;
+            } else {
+                html += `<p class="${note}">Задайте цель в настройках ниже, чтобы видеть прогресс.</p>`;
+            }
+            html += `<p class="${note}">В расчёт входят только завершённые смены.</p>`;
+            $('month-summary').innerHTML = html;
+            renderOld(n, gross, fuel, other, net);
+        }
+
+        // ---------- Сравнение со старой схемой ----------
+        // Старая схема: водителю половина кассы, топливо пополам, бухгалтер тот же.
+        // Прочие расходы (мойка, парковка) в обеих схемах считаются за ваш счёт.
+        const OLD = { share: 0.5, fuel: 0.5, other: 1 };
+
+        function renderOld(n, gross, fuel, other, netNow) {
+            const income = round2(gross * OLD.share);
+            const fuelPart = round2(fuel * OLD.fuel);
+            const otherPart = round2(other * OLD.other);
+            const oldNet = round2(income - fuelPart - otherPart - settings.acc);
+            const diff = round2(netNow - oldNet);
+            const note = 'text-xs text-slate-500 dark:text-slate-400 mt-2';
+            const row = (a, b, cls = '') => `<div class="flex justify-between text-sm py-1 ${cls}"><span>${a}</span><span class="font-semibold">${b}</span></div>`;
+            const pct = Math.round(OLD.share * 100);
+
+            if (n === 0) {
+                $('old-summary').innerHTML = `<p class="${note}">Появится после первой завершённой смены этого месяца.</p>`;
+                return;
+            }
+
+            const verdict = diff > 0 ? `Сейчас выгоднее на ${diff} ₪`
+                : diff < 0 ? `По старой схеме было бы выгоднее на ${Math.abs(diff)} ₪`
+                : 'Результат одинаковый';
+            const verdictCls = diff > 0 ? 'text-green-500 dark:text-green-400' : diff < 0 ? 'text-red-500' : 'text-slate-600 dark:text-slate-300';
+
+            $('old-summary').innerHTML = `
+                <div class="mb-3">
+                    <div class="text-xs text-slate-500 dark:text-slate-400">Чистыми за месяц по старой схеме</div>
+                    <div class="text-3xl font-extrabold ${oldNet < 0 ? 'text-red-500' : 'text-slate-700 dark:text-slate-200'}">${oldNet} ₪</div>
+                </div>
+                ${row(`Касса ${round2(gross)} ₪ × ${pct}%`, `${income} ₪`)}
+                ${row('Топливо (ваша доля)', `− ${fuelPart} ₪`)}
+                ${otherPart ? row('Прочие расходы', `− ${otherPart} ₪`) : ''}
+                ${row('Бухгалтер', `− ${settings.acc} ₪`)}
+                <div class="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700">
+                    <div class="flex justify-between text-sm"><span>Сейчас</span><span class="font-semibold">${netNow} ₪</span></div>
+                    <div class="text-lg font-extrabold mt-1 ${verdictCls}">${verdict}</div>
+                </div>
+                <p class="${note}">Те же завершённые смены за этот месяц: ${pct}% кассы, топливо пополам, бухгалтер без изменений.</p>`;
+        }
+
+        // ---------- Уведомление и статус копии ----------
+        let toastTimer;
+        function toast(msg) {
+            const t = $('toast');
+            t.innerText = msg;
+            t.classList.remove('opacity-0');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => t.classList.add('opacity-0'), 5000);
+        }
+
+        function renderBackupInfo() {
+            let iso = null;
+            try { iso = localStorage.getItem('lastBackup'); } catch (e) {}
+            const d = iso ? new Date(iso) : null;
+            const base = 'Копия сохраняется в «Загрузки» при завершении каждой смены.';
+            $('backup-info').innerText = d && !isNaN(d.getTime())
+                ? `Последняя копия: ${d.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}. ${base}`
+                : base;
+        }
+
+        // ---------- Автосохранение в Google Таблицу ----------
+        let syncCfg = load('sync') || { url: '', token: '' };
+        let syncQueue = Array.isArray(load('syncQueue')) ? load('syncQueue') : [];
+        let flushing = false;
+        const syncOn = () => !!(syncCfg.url && syncCfg.token);
+        const syncUrl = q => syncCfg.url + (syncCfg.url.includes('?') ? '&' : '?') + q + '&token=' + encodeURIComponent(syncCfg.token);
+        const tripPayload = t => ({ id: t.id, date: new Date(t.id).toLocaleDateString('ru-RU'), time: t.time, amount: t.amount, method: t.method });
+        const shiftPayload = h => ({ id: h.id, date: h.date, timestamp: h.timestamp, total: h.total, exp: h.exp, net: shiftNet(h), trips: h.trips });
+
+        function renderSyncStatus() {
+            const el = $('sync-status');
+            if (!el) return;
+            el.innerText = !syncOn() ? 'Таблица не подключена.'
+                : syncQueue.length ? `Ожидает отправки: ${syncQueue.length}. Уйдёт, когда появится интернет.`
+                : 'Очередь пуста: всё отправлено.';
+        }
+        function renderSyncInputs() {
+            $('sync-url').value = syncCfg.url;
+            $('sync-token').value = syncCfg.token;
+        }
+        function setSync() {
+            syncCfg = { url: $('sync-url').value.trim(), token: $('sync-token').value.trim() };
+            save('sync', syncCfg);
+            renderSyncStatus();
+            flushQueue();
+        }
+
+        function enqueue(item) {
+            if (!syncOn()) return;
+            syncQueue.push(item);
+            save('syncQueue', syncQueue);
+            renderSyncStatus();
+            flushQueue();
+        }
+
+        // Записи отправляются по порядку. Повторная отправка безопасна: таблица обновляет строку по ID.
+        async function flushQueue() {
+            if (flushing || !syncOn() || !navigator.onLine) return;
+            flushing = true;
+            try {
+                while (syncQueue.length) {
+                    await fetch(syncCfg.url, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({ ...syncQueue[0], token: syncCfg.token })
+                    });
+                    syncQueue.shift();
+                    save('syncQueue', syncQueue);
+                    renderSyncStatus();
+                }
+            } catch (e) { /* нет сети: повторим позже */ }
+            flushing = false;
+            renderSyncStatus();
+        }
+        window.addEventListener('online', flushQueue);
+
+        async function syncTest() {
+            setSync();
+            if (!syncOn()) { toast('Укажите адрес скрипта и пароль'); return; }
+            try {
+                const j = await (await fetch(syncUrl('action=ping'))).json();
+                toast(j.ok ? 'Связь с таблицей есть ✓' : 'Неверный пароль');
+            } catch (e) {
+                toast('Нет связи. Проверьте адрес и доступ «Все» в настройках развёртывания.');
+            }
+        }
+
+        function syncAll() {
+            if (!syncOn()) { toast('Сначала укажите адрес скрипта и пароль'); return; }
+            historyShifts.slice().reverse().forEach(h => enqueue({ action: 'shift', shift: shiftPayload(h) }));
+            currentShift.slice().reverse().forEach(t => enqueue({ action: 'trip', trip: tripPayload(t) }));
+            toast('Отправляю данные в таблицу…');
+        }
+
+        async function restoreFromSheet() {
+            if (!syncOn()) { toast('Сначала укажите адрес скрипта и пароль'); return; }
+            try {
+                const data = await (await fetch(syncUrl('action=all'))).json();
+                if (!data.ok) { toast('Неверный пароль'); return; }
+                const shifts = (data.shifts || []).map(cleanShift).filter(Boolean);
+                const trips = (data.currentTrips || []).map(cleanTrip).filter(Boolean);
+                const known = new Set(historyShifts.map(h => h.id));
+                const fresh = shifts.filter(h => !known.has(h.id));
+                const useTrips = !currentShift.length && trips.length > 0;
+                if (!fresh.length && !useTrips) { toast('В таблице нет новых данных'); return; }
+                if (!confirm(`Загрузить из таблицы смен: ${fresh.length}${useTrips ? ' и текущую смену' : ''}?`)) return;
+                historyShifts = [...historyShifts, ...fresh].sort((a, b) => (b.timestamp || b.id) - (a.timestamp || a.id));
+                if (useTrips) currentShift = trips.sort((a, b) => b.id - a.id);
+                saveAndRender();
+                toast('Данные загружены из таблицы');
+            } catch (e) {
+                toast('Не удалось загрузить. Проверьте адрес, пароль и доступ.');
+            }
+        }
+
+        // ---------- Тема ----------
+        function updateThemeIcon() {
+            const dark = document.documentElement.classList.contains('dark');
+            $('theme-icon').innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${dark ? SUN : MOON}"></path>`;
+        }
+        function toggleDarkMode() {
+            document.documentElement.classList.toggle('dark');
+            try { localStorage.setItem('theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light'); } catch (e) {}
+            updateThemeIcon();
+        }
+
+        // ---------- Запуск ----------
+        buildStatic();
+        renderSettings();
+        renderBackupInfo();
+        renderSyncInputs();
+        renderSyncStatus();
+        flushQueue();
+        updateDate();
+        updateThemeIcon();
+        saveAndRender();
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateDate(); flushQueue(); } });
+        // Просим браузер не удалять данные автоматически
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+        // Установка на экран и работа без интернета
+        if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+            window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+        }
+    </script>
+</body>
+</html>
